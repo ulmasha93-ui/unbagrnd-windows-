@@ -62,14 +62,6 @@ jobs:
       - name: install frontend dependencies
         run: npm ci
 
-      - name: ensure target dir on Windows
-        if: matrix.platform == 'windows-latest'
-        shell: pwsh
-        run: New-Item -ItemType Directory -Force -Path target/release/build
-
-      - name: build and publish
-        uses: tauri-apps/tauri-action@v1
-
       - name: build and publish
         uses: tauri-apps/tauri-action@v1
         env:
