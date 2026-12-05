@@ -181,10 +181,20 @@
                 <span class="swatch-group-label">Size</span>
                 <select id="batch-size-select" class="size-select"></select>
               </div>
+              <div id="batch-custom-size-row" class="custom-size-row" hidden>
+                <label>W <input type="number" id="batch-custom-width" min="1" max="8192" value="2000" /></label>
+                <span>×</span>
+                <label>H <input type="number" id="batch-custom-height" min="1" max="8192" value="1500" /></label>
+              </div>
               <label class="bg-shadow-opacity" id="batch-padding-row" hidden>
                 Padding
                 <input type="range" id="batch-padding" min="0" max="50" value="0" />
                 <span id="batch-padding-label">0%</span>
+              </label>
+              <label class="bg-shadow-opacity">
+                Brightness
+                <input type="range" id="batch-brightness" min="-50" max="100" value="0" />
+                <span id="batch-brightness-label">0%</span>
               </label>
 
               <label class="batch-name-field">
@@ -408,6 +418,11 @@
               <span class="swatch-group-label">Output size</span>
               <select id="bg-size-select" class="size-select"></select>
             </div>
+            <div id="bg-custom-size-row" class="custom-size-row" hidden>
+              <label>W <input type="number" id="bg-custom-width" min="1" max="8192" value="2000" /></label>
+              <span>×</span>
+              <label>H <input type="number" id="bg-custom-height" min="1" max="8192" value="1500" /></label>
+            </div>
             <p class="bg-editor-hint" id="bg-size-hint"></p>
             <label class="bg-shadow-toggle">
               <input type="checkbox" id="bg-crop-enable" />
@@ -418,6 +433,27 @@
               <input type="range" id="bg-padding" min="0" max="50" value="0" />
               <span id="bg-padding-label">0%</span>
             </label>
+
+            <div class="bg-editor-divider"></div>
+
+            <h3>Brightness</h3>
+            <label class="bg-shadow-opacity">
+              Lighten
+              <input type="range" id="bg-brightness" min="-50" max="100" value="0" />
+              <span id="bg-brightness-label">0%</span>
+            </label>
+
+            <div class="bg-editor-divider"></div>
+
+            <h3>Picture-in-Picture (Layers)</h3>
+            <p class="bg-editor-hint">
+              Combine multiple transparent PNG photos on the same background.
+            </p>
+            <input type="file" id="bg-overlay-file-input" accept="image/png,image/webp,image/*" multiple hidden />
+            <button type="button" id="bg-overlay-add-btn" class="secondary-btn" style="width: 100%; margin-bottom: 10px;">
+              + Add transparent photo
+            </button>
+            <div id="bg-overlay-list" class="bg-overlay-list"></div>
 
             <div class="bg-editor-divider"></div>
 

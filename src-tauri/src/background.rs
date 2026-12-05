@@ -3,8 +3,24 @@
 //! already background-removed RGBA image; no AI or network involved,
 //! consistent with the rest of the app.
 
+use base64::Engine;
+use image::imageops::{self, FilterType};
 use image::{ImageBuffer, Luma, Rgba, RgbaImage};
 use serde::Deserialize;
+
+/// A transparent overlay image composited on top of the canvas (picture-in-picture).
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OverlaySpec {
+    /// Data URL (`data:image/png;base64,...`) or raw base64 of the overlay image.
+    pub data_url: String,
+    /// Horizontal center position as % of canvas width (0..100).
+    pub x_pct: f32,
+    /// Vertical center position as % of canvas height (0..100).
+    pub y_pct: f32,
+    /// Overlay height as % of canvas height (5..150).
+    pub scale_pct: f32,
+}
 
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -268,6 +284,70 @@ fn render_floor_3d_shadow(
         p.0[0] = v;
     }
     combined
+}
+
+/// Adjusts brightness of visible pixels (`brightness` in -100..=100; 0 = unchanged).
+pub fn apply_brightness(image: &RgbaImage, brightness: f32) -> RgbaImage {
+    let b = brightness.clamp(-100.0, 100.0);
+    if b.abs() < 0.01 {
+        return image.clone();
+    }
+    let delta = b * 1.28;
+    ImageBuffer::from_fn(image.width(), image.height(), |x, y| {
+        let p = *image.get_pixel(x, y);
+        if p.0[3] == 0 {
+            return p;
+        }
+        let adj = |c: u8| (c as f32 + delta).round().clamp(0.0, 255.0) as u8;
+        Rgba([adj(p.0[0]), adj(p.0[1]), adj(p.0[2]), p.0[3]])
+    })
+}
+
+/// Composites one or more transparent overlay images (picture-in-picture)
+/// onto `canvas` in order.
+pub fn apply_overlays(canvas: &mut RgbaImage, overlays: &[OverlaySpec]) {
+    let (cw, ch) = canvas.dimensions();
+    if cw == 0 || ch == 0 {
+        return;
+    }
+    for ov in overlays {
+        let b64 = match ov.data_url.find("base64,") {
+            Some(idx) => &ov.data_url[idx + 7..],
+            None => ov.data_url.as_str(),
+        };
+        let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64.trim()) else {
+            continue;
+        };
+        let Ok(dyn_img) = image::load_from_memory(&bytes) else {
+            continue;
+        };
+        let rgba = dyn_img.to_rgba8();
+        let (ow, oh) = rgba.dimensions();
+        if ow == 0 || oh == 0 {
+            continue;
+        }
+        let scale = ov.scale_pct.clamp(5.0, 150.0) / 100.0;
+        let target_h = ((ch as f32 * scale).round() as u32).max(1);
+        let target_w = (((ow as f32 / oh as f32) * target_h as f32).round() as u32).max(1);
+        let resized = imageops::resize(&rgba, target_w, target_h, FilterType::Lanczos3);
+
+        let cx = (ov.x_pct.clamp(0.0, 100.0) / 100.0 * cw as f32).round() as i32;
+        let cy = (ov.y_pct.clamp(0.0, 100.0) / 100.0 * ch as f32).round() as i32;
+        let x0 = cx - (target_w as i32) / 2;
+        let y0 = cy - (target_h as i32) / 2;
+
+        for (lx, ly, src) in resized.enumerate_pixels() {
+            if src.0[3] == 0 {
+                continue;
+            }
+            let dx = x0 + lx as i32;
+            let dy = y0 + ly as i32;
+            if dx >= 0 && dy >= 0 && (dx as u32) < cw && (dy as u32) < ch {
+                let dst = canvas.get_pixel_mut(dx as u32, dy as u32);
+                *dst = over(*dst, *src);
+            }
+        }
+    }
 }
 
 /// Composites `image` (an already background-removed RGBA cutout) onto

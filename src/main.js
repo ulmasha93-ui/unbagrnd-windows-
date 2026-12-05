@@ -162,6 +162,14 @@ const bgShadowTilt3dInput = $("bg-shadow-tilt-3d");
 const bgShadowTilt3dLabel = $("bg-shadow-tilt-3d-label");
 const bgShadowContact3dInput = $("bg-shadow-contact-3d");
 const bgShadowContact3dLabel = $("bg-shadow-contact-3d-label");
+const bgCustomSizeRow = $("bg-custom-size-row");
+const bgCustomWidthInput = $("bg-custom-width");
+const bgCustomHeightInput = $("bg-custom-height");
+const bgBrightnessInput = $("bg-brightness");
+const bgBrightnessLabel = $("bg-brightness-label");
+const bgOverlayFileInput = $("bg-overlay-file-input");
+const bgOverlayAddBtn = $("bg-overlay-add-btn");
+const bgOverlayList = $("bg-overlay-list");
 
 // ---- Batch mode ----
 const batchOptionsEl = $("batch-options");
@@ -188,9 +196,14 @@ const batchShadowContact3dInput = $("batch-shadow-contact-3d");
 const batchShadowContact3dLabel = $("batch-shadow-contact-3d-label");
 const batchNameTemplateInput = $("batch-name-template");
 const batchSizeSelect = $("batch-size-select");
+const batchCustomSizeRow = $("batch-custom-size-row");
+const batchCustomWidthInput = $("batch-custom-width");
+const batchCustomHeightInput = $("batch-custom-height");
 const batchPaddingRow = $("batch-padding-row");
 const batchPaddingInput = $("batch-padding");
 const batchPaddingLabel = $("batch-padding-label");
+const batchBrightnessInput = $("batch-brightness");
+const batchBrightnessLabel = $("batch-brightness-label");
 const batchDropzone = $("batch-dropzone");
 const batchPickFilesBtn = $("batch-pick-files-btn");
 const batchPickFolderBtn = $("batch-pick-folder-btn");
@@ -235,6 +248,11 @@ let bgShadowSkew3d = -45;
 let bgShadowPersp3d = 22;
 let bgShadowTilt3d = 30;
 let bgShadowContact3d = 60;
+let bgCustomWidth = 2000;
+let bgCustomHeight = 1500;
+let bgBrightness = 0;
+let bgOverlays = []; // { id, name, dataUrl, xPct, yPct, scalePct }[]
+let bgNextOverlayId = 1;
 let bgPreviewDebounceTimer = null;
 let bgPreviewRequestId = 0;
 
@@ -1060,7 +1078,9 @@ const GRADIENT_PRESETS = [
 const SIZE_PRESETS = [
   { key: "original", label: "Original size", crop: false, padding: 0 },
   { key: "subject", label: "Crop to subject", crop: true, padding: 5 },
+  { key: "custom", label: "Custom size...", crop: true, padding: 6, custom: true },
   { key: "portrait-3x4-1500x2000", group: "Marketplace", label: "Portrait 3:4 — 1500×2000", w: 1500, h: 2000, crop: true, padding: 6 },
+  { key: "landscape-4x3-2000x1500", group: "Marketplace", label: "Landscape 4:3 — 2000×1500", w: 2000, h: 1500, crop: true, padding: 6 },
   { key: "square-1000", group: "Marketplace", label: "Square 1:1 — 1000×1000", w: 1000, h: 1000, crop: true, padding: 8 },
   { key: "square-2000", group: "Marketplace", label: "Square 1:1 HD — 2000×2000", w: 2000, h: 2000, crop: true, padding: 8 },
   { key: "id-2x3", group: "ID photo (pas foto)", label: "2×3 cm — 236×354", w: 236, h: 354, crop: true, padding: 8, align: "bottom", idPhoto: true },
@@ -1099,13 +1119,15 @@ function populateSizeSelect(select) {
 }
 
 /** The backend's FrameSpec for a preset plus crop/padding choices, or null for "leave the image as is". */
-function frameSpecFor(preset, crop, paddingPct) {
-  if (!crop && paddingPct <= 0 && !preset.w) return null;
+function frameSpecFor(preset, crop, paddingPct, customW = null, customH = null) {
+  const w = preset.custom ? Math.max(1, Math.min(8192, Math.round(Number(customW) || 2000))) : (preset.w ?? null);
+  const h = preset.custom ? Math.max(1, Math.min(8192, Math.round(Number(customH) || 1500))) : (preset.h ?? null);
+  if (!crop && paddingPct <= 0 && !w) return null;
   return {
     cropToSubject: crop,
     paddingPct,
-    width: preset.w ?? null,
-    height: preset.h ?? null,
+    width: w,
+    height: h,
     align: preset.align ?? null,
   };
 }
@@ -1188,12 +1210,15 @@ bgGradientToInput.addEventListener("input", onGradientControlInput);
 bgGradientAngleInput.addEventListener("input", onGradientControlInput);
 
 function currentFrameSpecOrNull() {
-  return frameSpecFor(findSizePreset(bgSizeKey), bgCropToSubject, bgPaddingPct);
+  return frameSpecFor(findSizePreset(bgSizeKey), bgCropToSubject, bgPaddingPct, bgCustomWidth, bgCustomHeight);
 }
 
 function renderBgSizeControls() {
   const preset = findSizePreset(bgSizeKey);
   bgSizeSelect.value = preset.key;
+  bgCustomSizeRow.hidden = !preset.custom;
+  bgCustomWidthInput.value = String(bgCustomWidth);
+  bgCustomHeightInput.value = String(bgCustomHeight);
   bgCropEnable.checked = bgCropToSubject;
   bgPaddingInput.value = String(bgPaddingPct);
   bgPaddingLabel.textContent = `${bgPaddingPct}%`;
@@ -1202,11 +1227,119 @@ function renderBgSizeControls() {
     hint = "Pick a red or blue ID photo background above. Printed at 300 dpi.";
   } else if (preset.sticker) {
     hint = "Tip: choose WebP in Settings, and keep the background transparent, for a WhatsApp sticker.";
+  } else if (preset.custom) {
+    hint = `Saved at exactly ${bgCustomWidth}×${bgCustomHeight} px; the subject is scaled to fit.`;
   } else if (preset.w) {
     hint = `Saved at exactly ${preset.w}×${preset.h} px; the subject is scaled to fit.`;
   }
   bgSizeHint.textContent = hint;
 }
+
+bgCustomWidthInput.addEventListener("input", () => {
+  bgCustomWidth = Math.max(1, Math.min(8192, Math.round(Number(bgCustomWidthInput.value) || 1)));
+  if (bgSizeKey === "custom") {
+    bgSizeHint.textContent = `Saved at exactly ${bgCustomWidth}×${bgCustomHeight} px; the subject is scaled to fit.`;
+    scheduleBgPreviewUpdate();
+  }
+});
+
+bgCustomHeightInput.addEventListener("input", () => {
+  bgCustomHeight = Math.max(1, Math.min(8192, Math.round(Number(bgCustomHeightInput.value) || 1)));
+  if (bgSizeKey === "custom") {
+    bgSizeHint.textContent = `Saved at exactly ${bgCustomWidth}×${bgCustomHeight} px; the subject is scaled to fit.`;
+    scheduleBgPreviewUpdate();
+  }
+});
+
+bgBrightnessInput.addEventListener("input", () => {
+  bgBrightness = Number(bgBrightnessInput.value);
+  bgBrightnessLabel.textContent = `${bgBrightness > 0 ? "+" : ""}${bgBrightness}%`;
+  scheduleBgPreviewUpdate();
+});
+
+function renderBgOverlayList() {
+  bgOverlayList.innerHTML = "";
+  for (const ov of bgOverlays) {
+    const card = document.createElement("div");
+    card.className = "bg-overlay-item";
+    card.innerHTML = `
+      <div class="bg-overlay-header">
+        <span class="bg-overlay-name" title="${ov.name}">${ov.name}</span>
+        <button type="button" class="bg-overlay-remove" aria-label="Remove layer">×</button>
+      </div>
+      <label class="bg-shadow-opacity">
+        X
+        <input type="range" class="ov-x" min="0" max="100" value="${ov.xPct}" />
+        <span class="ov-x-val">${ov.xPct}%</span>
+      </label>
+      <label class="bg-shadow-opacity">
+        Y
+        <input type="range" class="ov-y" min="0" max="100" value="${ov.yPct}" />
+        <span class="ov-y-val">${ov.yPct}%</span>
+      </label>
+      <label class="bg-shadow-opacity">
+        Scale
+        <input type="range" class="ov-scale" min="10" max="120" value="${ov.scalePct}" />
+        <span class="ov-scale-val">${ov.scalePct}%</span>
+      </label>
+    `;
+    card.querySelector(".bg-overlay-remove").addEventListener("click", () => {
+      bgOverlays = bgOverlays.filter((item) => item.id !== ov.id);
+      renderBgOverlayList();
+      scheduleBgPreviewUpdate();
+    });
+    const xInput = card.querySelector(".ov-x");
+    const xVal = card.querySelector(".ov-x-val");
+    xInput.addEventListener("input", () => {
+      ov.xPct = Number(xInput.value);
+      xVal.textContent = `${ov.xPct}%`;
+      scheduleBgPreviewUpdate();
+    });
+    const yInput = card.querySelector(".ov-y");
+    const yVal = card.querySelector(".ov-y-val");
+    yInput.addEventListener("input", () => {
+      ov.yPct = Number(yInput.value);
+      yVal.textContent = `${ov.yPct}%`;
+      scheduleBgPreviewUpdate();
+    });
+    const sInput = card.querySelector(".ov-scale");
+    const sVal = card.querySelector(".ov-scale-val");
+    sInput.addEventListener("input", () => {
+      ov.scalePct = Number(sInput.value);
+      sVal.textContent = `${ov.scalePct}%`;
+      scheduleBgPreviewUpdate();
+    });
+    bgOverlayList.appendChild(card);
+  }
+}
+
+bgOverlayAddBtn.addEventListener("click", () => {
+  bgOverlayFileInput.value = "";
+  bgOverlayFileInput.click();
+});
+
+bgOverlayFileInput.addEventListener("change", async () => {
+  const files = Array.from(bgOverlayFileInput.files || []);
+  if (files.length === 0) return;
+  for (const file of files) {
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(file);
+    });
+    bgOverlays.push({
+      id: bgNextOverlayId++,
+      name: file.name,
+      dataUrl,
+      xPct: 50,
+      yPct: 50,
+      scalePct: 50,
+    });
+  }
+  renderBgOverlayList();
+  scheduleBgPreviewUpdate();
+});
 
 bgSizeSelect.addEventListener("change", () => {
   const preset = findSizePreset(bgSizeSelect.value);
@@ -1243,6 +1376,15 @@ function currentBgEditArgs() {
     gradient: bgGradient,
     shadow: currentShadowSpecOrNull(),
     frame: currentFrameSpecOrNull(),
+    brightness: bgBrightness !== 0 ? bgBrightness : null,
+    overlays: bgOverlays.length > 0
+      ? bgOverlays.map((ov) => ({
+          dataUrl: ov.dataUrl,
+          xPct: ov.xPct,
+          yPct: ov.yPct,
+          scalePct: ov.scalePct,
+        }))
+      : null,
   };
 }
 
@@ -1408,6 +1550,11 @@ singleEditBgBtn.addEventListener("click", async () => {
   bgSizeKey = "original";
   bgCropToSubject = false;
   bgPaddingPct = 0;
+  bgBrightness = 0;
+  bgBrightnessInput.value = "0";
+  bgBrightnessLabel.textContent = "0%";
+  bgOverlays = [];
+  renderBgOverlayList();
   renderBgSizeControls();
   bgShadowEnabled = false;
   bgShadowPreset = "floor3d";
@@ -2110,7 +2257,11 @@ function setBatchSetupVisible(visible) {
 /** The default file name changes from `-nobg` to `-bg` once a background or shadow is applied. */
 function updateBatchNamePlaceholder() {
   const compositing =
-    batchBackgroundHex !== null || batchGradient !== null || batchShadowEnable.checked || batchFrameSpecOrNull() !== null;
+    batchBackgroundHex !== null ||
+    batchGradient !== null ||
+    batchShadowEnable.checked ||
+    batchFrameSpecOrNull() !== null ||
+    Number(batchBrightnessInput.value) !== 0;
   batchNameTemplateInput.placeholder = compositing ? "{name}-bg" : "{name}-nobg";
 }
 
@@ -2172,14 +2323,27 @@ function buildBatchSwatches() {
 
 function batchFrameSpecOrNull() {
   const preset = findSizePreset(batchSizeSelect.value);
-  return frameSpecFor(preset, preset.crop, preset.key === "original" ? 0 : Number(batchPaddingInput.value));
+  return frameSpecFor(
+    preset,
+    preset.crop,
+    preset.key === "original" ? 0 : Number(batchPaddingInput.value),
+    batchCustomWidthInput.value,
+    batchCustomHeightInput.value,
+  );
 }
 
 batchSizeSelect.addEventListener("change", () => {
   const preset = findSizePreset(batchSizeSelect.value);
+  batchCustomSizeRow.hidden = !preset.custom;
   batchPaddingRow.hidden = preset.key === "original";
   batchPaddingInput.value = String(preset.padding);
   batchPaddingLabel.textContent = `${preset.padding}%`;
+  updateBatchNamePlaceholder();
+});
+
+batchBrightnessInput.addEventListener("input", () => {
+  const val = Number(batchBrightnessInput.value);
+  batchBrightnessLabel.textContent = `${val > 0 ? "+" : ""}${val}%`;
   updateBatchNamePlaceholder();
 });
 
@@ -2236,10 +2400,12 @@ batchShadowContact3dInput.addEventListener("input", () => {
 
 function readBatchOptions() {
   const is3d = batchShadowPreset === "floor3d";
+  const brightness = Number(batchBrightnessInput.value);
   return {
     backgroundHex: batchBackgroundHex,
     gradient: batchGradient,
     frame: batchFrameSpecOrNull(),
+    brightness: brightness !== 0 ? brightness : null,
     shadow: batchShadowEnable.checked
       ? {
           preset: batchShadowPreset,

@@ -13,7 +13,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_fs::FsExt;
 use unbagrnd_core::bg_remove::{self, InferenceState};
 
-use crate::background::{self, Fill, GradientSpec, ShadowSpec};
+use crate::background::{self, Fill, GradientSpec, OverlaySpec, ShadowSpec};
 use crate::clipboard;
 use crate::frame::{self, FrameSpec};
 use crate::matte::{self, EdgeSpec};
@@ -339,7 +339,17 @@ fn render_edit(
     fill: &Fill,
     shadow: Option<&ShadowSpec>,
     frame: Option<&FrameSpec>,
+    brightness: Option<f32>,
+    overlays: Option<&[OverlaySpec]>,
 ) -> RgbaImage {
+    let brightened;
+    let image = match brightness {
+        Some(b) if b.abs() > 0.01 => {
+            brightened = background::apply_brightness(image, b);
+            &brightened
+        }
+        _ => image,
+    };
     let framed;
     let image = match frame {
         Some(spec) if !spec.is_identity() => {
@@ -348,10 +358,17 @@ fn render_edit(
         }
         _ => image,
     };
-    if fill.is_transparent() && shadow.is_none() {
-        return image.clone();
+    let mut out = if fill.is_transparent() && shadow.is_none() {
+        image.clone()
+    } else {
+        background::composite(image, fill, shadow)
+    };
+    if let Some(ov) = overlays {
+        if !ov.is_empty() {
+            background::apply_overlays(&mut out, ov);
+        }
     }
-    background::composite(image, fill, shadow)
+    out
 }
 
 /// Validates the background editor's options up front, so a bad value fails
@@ -379,6 +396,8 @@ pub async fn preview_background(
     gradient: Option<GradientSpec>,
     shadow: Option<ShadowSpec>,
     frame: Option<FrameSpec>,
+    brightness: Option<f32>,
+    overlays: Option<Vec<OverlaySpec>>,
 ) -> Result<String, String> {
     let fill = resolve_edit(background_hex.as_deref(), gradient.as_ref(), frame.as_ref())?;
     let frame = frame.map(|f| f.for_preview(PREVIEW_MAX_DIM));
@@ -387,7 +406,14 @@ pub async fn preview_background(
         let preview_src = DynamicImage::ImageRgba8(image)
             .resize(PREVIEW_MAX_DIM, PREVIEW_MAX_DIM, FilterType::Triangle)
             .to_rgba8();
-        let composited = render_edit(&preview_src, &fill, shadow.as_ref(), frame.as_ref());
+        let composited = render_edit(
+            &preview_src,
+            &fill,
+            shadow.as_ref(),
+            frame.as_ref(),
+            brightness,
+            overlays.as_deref(),
+        );
         // A crop with lots of padding can grow past the preview cap.
         to_data_url_sized(&DynamicImage::ImageRgba8(composited), PREVIEW_MAX_DIM)
     })
@@ -409,6 +435,8 @@ pub async fn export_background(
     shadow: Option<ShadowSpec>,
     frame: Option<FrameSpec>,
     export_format: Option<String>,
+    brightness: Option<f32>,
+    overlays: Option<Vec<OverlaySpec>>,
 ) -> Result<String, String> {
     let format = resolve_export_format(&app, export_format.as_deref())?;
     let fill = resolve_edit(background_hex.as_deref(), gradient.as_ref(), frame.as_ref())?;
@@ -416,7 +444,14 @@ pub async fn export_background(
     let output_path = output_path_for(&app, &input_path, output_dir.as_deref(), "-bg", &format)?;
 
     tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
-        let composited = render_edit(&image, &fill, shadow.as_ref(), frame.as_ref());
+        let composited = render_edit(
+            &image,
+            &fill,
+            shadow.as_ref(),
+            frame.as_ref(),
+            brightness,
+            overlays.as_deref(),
+        );
         write_output(&composited, &output_path, &format)?;
         publish_to_gallery(&app, &output_path, &format);
         Ok(output_path.display().to_string())
@@ -444,11 +479,20 @@ pub async fn copy_background_to_clipboard(
     gradient: Option<GradientSpec>,
     shadow: Option<ShadowSpec>,
     frame: Option<FrameSpec>,
+    brightness: Option<f32>,
+    overlays: Option<Vec<OverlaySpec>>,
 ) -> Result<(), String> {
     let fill = resolve_edit(background_hex.as_deref(), gradient.as_ref(), frame.as_ref())?;
     let (_, image) = last_current(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
-        clipboard::write_image(&render_edit(&image, &fill, shadow.as_ref(), frame.as_ref()))
+        clipboard::write_image(&render_edit(
+            &image,
+            &fill,
+            shadow.as_ref(),
+            frame.as_ref(),
+            brightness,
+            overlays.as_deref(),
+        ))
     })
     .await
     .map_err(|e| format!("background task failed: {e}"))?
@@ -764,6 +808,8 @@ pub struct BatchOptions {
     pub shadow: Option<ShadowSpec>,
     /// Crop to subject / padding / fixed output size for every image.
     pub frame: Option<FrameSpec>,
+    /// Brightness adjustment (-100..100, 0 = unchanged).
+    pub brightness: Option<f32>,
     /// Output file name (without extension), with `{name}` replaced by the
     /// source file's name and `{index}` by its 1-based position in the
     /// batch. Empty/`None` means `{name}-nobg` (or `{name}-bg` when a
@@ -821,7 +867,8 @@ pub async fn remove_background_batch(
     )?;
     let compositing = !fill.is_transparent()
         || options.shadow.is_some()
-        || options.frame.as_ref().is_some_and(|f| !f.is_identity());
+        || options.frame.as_ref().is_some_and(|f| !f.is_identity())
+        || options.brightness.unwrap_or(0.0).abs() > 0.01;
     let template = options
         .name_template
         .as_deref()
@@ -896,6 +943,8 @@ pub async fn remove_background_batch(
                                 &fill,
                                 options.shadow.as_ref(),
                                 options.frame.as_ref(),
+                                options.brightness,
+                                None,
                             );
                         }
                         write_output(&result, &output_path, &format)?;
